@@ -39,3 +39,41 @@ export function canStartAgentTask(role: string | null | undefined): boolean {
 export function canResolveAgentApproval(role: string | null | undefined): boolean {
   return isApproverRole(role)
 }
+
+export type CanUserResolveApprovalParams = {
+  role: string | null | undefined
+  approverUserId: string | null | undefined
+  creatorUserId?: string | null | undefined
+  memberCount?: number | null | undefined
+}
+
+/**
+ * Pure authorization check considering role, approver identity, creator identity, and member count.
+ * - In multi-member workspaces (memberCount > 1), prevents a task creator from approving
+ *   their own consequential task (separation of duties).
+ * - In a single-member workspace (memberCount <= 1), preserves self-approval so solo operators
+ *   are not deadlocked.
+ * - Enforces that the role must be an approver role (owner/admin).
+ */
+export function canUserResolveApproval(params: CanUserResolveApprovalParams): boolean {
+  const { role, approverUserId, creatorUserId, memberCount } = params
+
+  if (!isApproverRole(role)) {
+    return false
+  }
+
+  if (!approverUserId || typeof approverUserId !== "string" || approverUserId.trim() === "") {
+    return false
+  }
+
+  if (
+    creatorUserId &&
+    creatorUserId === approverUserId &&
+    typeof memberCount === "number" &&
+    memberCount > 1
+  ) {
+    return false
+  }
+
+  return true
+}

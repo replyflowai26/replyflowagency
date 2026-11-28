@@ -162,3 +162,100 @@ export function describeNotificationProviders(): readonly NotificationProviderSu
       "implementation that satisfies every guarantee in this module.",
   }))
 }
+
+// Notification foundation v2 - type-safe provider contract with explicit outcomes
+// Do NOT send real notifications. All sends require explicit approval.
+
+export type NotificationProviderId = "email" | "whatsapp" | "voice";
+
+export type NotificationProviderCapability = {
+  providerId: NotificationProviderId;
+  channel: NotificationChannel;
+  configured: boolean;
+  verified: boolean;
+  supportsTemplates: boolean;
+  supportsIdempotency: boolean;
+  supportsRateLimiting: boolean;
+  supportsAudit: boolean;
+  maxRecipientsPerRequest: number;
+  notes: string;
+};
+
+export type NotificationSendResult =
+  | { status: "queued"; providerId: NotificationProviderId; messageId: string; auditId: string }
+  | { status: "failed"; providerId: NotificationProviderId; errorCode: string; errorMessage: string; retryable: boolean; auditId: string }
+  | { status: "blocked"; reason: string; auditId: string };
+
+export type NotificationSendOptions = {
+  request: NotificationDeliveryRequest;
+  approvedByUserId: string | null;
+  approvalId: string | null;
+  dryRun?: boolean;
+};
+
+export interface INotificationProvider {
+  readonly providerId: NotificationProviderId;
+  getCapabilities(): NotificationProviderCapability;
+  validateRequest(request: NotificationDeliveryRequest): NotificationValidation;
+  send(options: NotificationSendOptions): Promise<NotificationSendResult>;
+}
+
+function generateAuditId(): string {
+  return "notif_audit_" + Date.now().toString() + "_" + Math.random().toString(36).slice(2, 10);
+}
+
+export class UnconfiguredNotificationProvider implements INotificationProvider {
+  constructor(public readonly providerId: NotificationProviderId, public readonly channel: NotificationChannel) {}
+
+  getCapabilities(): NotificationProviderCapability {
+    return {
+      providerId: this.providerId,
+      channel: this.channel,
+      configured: false,
+      verified: false,
+      supportsTemplates: false,
+      supportsIdempotency: false,
+      supportsRateLimiting: false,
+      supportsAudit: true,
+      maxRecipientsPerRequest: 1,
+      notes: "Not configured. No credentials, no provider endpoint. Sending disabled.",
+    };
+  }
+
+  validateRequest(request: NotificationDeliveryRequest): NotificationValidation {
+    return validateNotificationRequest(request);
+  }
+
+  async send(options: NotificationSendOptions): Promise<NotificationSendResult> {
+    const auditId = generateAuditId();
+    if (options.request.kind === "outreach" && !options.approvalId) {
+      return { status: "blocked", reason: "Outreach requires explicit approvalId", auditId };
+    }
+    if (!options.approvedByUserId && options.request.requiresApproval) {
+      return { status: "blocked", reason: "Approval required; no approver recorded", auditId };
+    }
+    if (options.dryRun) {
+      return { status: "blocked", reason: "Dry run mode - no actual send", auditId };
+    }
+    return {
+      status: "failed",
+      providerId: this.providerId,
+      errorCode: "NOT_CONFIGURED",
+      errorMessage: "Provider not configured. No real notifications sent.",
+      retryable: false,
+      auditId,
+    };
+  }
+}
+
+export function getNotificationProvider(providerId: NotificationProviderId, channel: NotificationChannel): INotificationProvider {
+  return new UnconfiguredNotificationProvider(providerId, channel);
+}
+
+export function describeNotificationCapabilities(): NotificationProviderCapability[] {
+  return [
+    new UnconfiguredNotificationProvider("email", "email").getCapabilities(),
+    new UnconfiguredNotificationProvider("whatsapp", "whatsapp").getCapabilities(),
+    new UnconfiguredNotificationProvider("voice", "phone").getCapabilities(),
+  ];
+}

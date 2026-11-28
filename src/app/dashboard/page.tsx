@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/server"
 import { getDashboardTelemetry } from "@/lib/dashboard/telemetry"
 import { KpiCard } from "@/components/dashboard/kpi-card"
 import { RecentActivity } from "@/components/dashboard/recent-activity"
+import { CeoReportPanel } from "@/components/dashboard/ceo-report-panel"
+import { getCeoReport } from "@/lib/agents/ceo-report-service"
 
 type MembershipRow = { organization_id: string; role: "owner" | "admin" | "member" | "viewer"; organizations: { name: string; slug: string } | { name: string; slug: string }[] | null }
 
@@ -34,6 +36,14 @@ export default async function DashboardPage() {
     telemetry = await getDashboardTelemetry(membership.organization_id)
   } catch (error) {
     telemetryError = error instanceof Error ? error.message : "Unable to load dashboard data."
+  }
+
+  let ceoReport: Awaited<ReturnType<typeof getCeoReport>> | null = null
+  let ceoReportError: string | null = null
+  try {
+    ceoReport = await getCeoReport(membership.organization_id)
+  } catch (error) {
+    ceoReportError = error instanceof Error ? error.message : "Unable to load CEO operations report."
   }
 
   const { data: clientProfile } = await supabase.from("client_intake_profiles").select("organization_id, contact_name, company_name, website_url, industry, company_size, country, timezone, business_description, primary_goal, biggest_problem, current_tools, requested_services, monthly_budget, budget_currency, timeline, lead_volume, sales_channels, automation_readiness, notes, intake_completed_at, created_at, updated_at").eq("organization_id", membership.organization_id).maybeSingle()
@@ -80,6 +90,10 @@ export default async function DashboardPage() {
         <section className="mt-5"><ClientProfileSummary profile={(clientProfile as ClientIntakeProfile | null) ?? null} /></section>
 
         <section className="mt-5"><RecentActivity items={telemetry?.recentActivities ?? []} /></section>
+
+        <section className="mt-5">
+          <CeoReportPanel report={ceoReport} errorMessage={ceoReportError} timeZone="UTC" />
+        </section>
 
         <section className="mt-5 grid gap-5 lg:grid-cols-[1.4fr_.8fr]"><div className="rounded-[2rem] border border-white/10 bg-[#090c12]/80 p-6 shadow-xl backdrop-blur-xl sm:p-8"><div className="flex items-start justify-between gap-4"><div><p className="text-xs uppercase tracking-[.18em] text-white/60">System foundation</p><h2 className="mt-2 text-2xl font-semibold">Your operating layer is connected.</h2></div><span className="h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_18px_rgba(103,232,249,.8)]" /></div><p className="mt-4 max-w-2xl text-sm leading-7 text-white/60">Authentication is server-verified, workspace membership is role-aware, and organization data is isolated through Supabase policies. This is the foundation for clients, automations, reporting and the full Company OS.</p></div>{canInvite ? <div className="rounded-[2rem] border border-white/10 bg-[#090c12]/80 p-6 shadow-xl backdrop-blur-xl sm:p-8"><p className="text-xs uppercase tracking-[.18em] text-cyan-300">Team access</p><h2 className="mt-2 text-2xl font-semibold">Invite your team.</h2><p className="mt-3 text-sm leading-6 text-white/60">Owners and admins can add members or viewers to this workspace.</p><InviteMemberForm organizationId={membership.organization_id} /></div> : <div className="rounded-[2rem] border border-white/10 bg-[#090c12]/80 p-6 shadow-xl backdrop-blur-xl sm:p-8"><p className="text-xs uppercase tracking-[.18em] text-white/60">Team access</p><h2 className="mt-2 text-2xl font-semibold">Your role is {membership.role}.</h2><p className="mt-3 text-sm leading-6 text-white/60">Ask an owner or admin to manage workspace invitations.</p></div>}</section>
       </div>

@@ -7,6 +7,7 @@ import { createUnconfiguredExternalActionAdapter } from "@/lib/agents/external-a
 import {
   AGENT_TASK_WRITE_ROLES,
   LEAD_APPROVAL_APPROVER_ROLES,
+  canUserResolveApproval,
 } from "@/lib/agents/authz"
 import {
   cancelAgentTask,
@@ -116,6 +117,39 @@ export async function decideOpsApproval(
   const membership = await resolveMembership(userId)
   // Resolving a human approval gate is restricted to owners/admins.
   assertRole(membership, APPROVAL_ROLES, "resolve an agent approval")
+
+  if (decision === "approved") {
+    const supabase = createAdminClient()
+    const { data: task, error: taskError } = await supabase
+      .from("ai_agent_tasks")
+      .select("created_by_user_id")
+      .eq("id", taskId)
+      .eq("organization_id", membership.organization_id)
+      .maybeSingle()
+
+    if (taskError) throw new Error("Unable to load agent task.")
+
+    if (task) {
+      const { count: memberCount, error: countError } = await supabase
+        .from("organization_memberships")
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", membership.organization_id)
+
+      if (countError) throw new Error("Unable to check workspace memberships.")
+
+      const canApprove = canUserResolveApproval({
+        role: membership.role,
+        approverUserId: userId,
+        creatorUserId: (task as { created_by_user_id?: string | null })?.created_by_user_id,
+        memberCount: memberCount ?? 1,
+      })
+
+      if (!canApprove) {
+        throw new Error("Insufficient permissions to approve your own task in a multi-member workspace.")
+      }
+    }
+  }
+
   return resolveAgentApproval(taskId, decision, buildContext(membership, userId), defaultDeps())
 }
 

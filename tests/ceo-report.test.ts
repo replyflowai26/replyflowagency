@@ -392,3 +392,44 @@ test("the dashboard wires the report read-only and keeps tenant scoping server-s
   }
   assert.match(pkg.scripts["test:bridge"], /tests\/ceo-report\.test\.js/)
 })
+
+import {
+  describeNotificationCapabilities,
+  getNotificationProvider,
+  type NotificationSendOptions,
+} from "../src/lib/agents/notification-providers"
+
+test("describeNotificationCapabilities reports all three providers as unconfigured", () => {
+  const caps = describeNotificationCapabilities()
+  assert.equal(caps.length, 3)
+  for (const cap of caps) {
+    assert.equal(cap.configured, false)
+    assert.equal(cap.verified, false)
+  }
+})
+
+test("UnconfiguredNotificationProvider blocks sends without approval for outreach and never sends", async () => {
+  const provider = getNotificationProvider("email", "email")
+  const baseReq: NotificationDeliveryRequest = {
+    organizationId: "org-1",
+    channel: "email",
+    kind: "outreach",
+    recipient: { address: "prospect@example.com", optedInAt: "2026-01-01T00:00:00Z", optedOutAt: null },
+    templateId: "tmpl-1",
+    idempotencyKey: "idem-key-12345678",
+    requiresApproval: true,
+    dailySendCount: 0,
+    estimatedCostUsd: 0,
+    dailyCostBudgetUsd: 10,
+  }
+  const validation = provider.validateRequest(baseReq)
+  assert.equal(validation.ok, true)
+  const blocked = await provider.send({ request: baseReq, approvedByUserId: null, approvalId: null, dryRun: true } as NotificationSendOptions)
+  assert.equal(blocked.status, "blocked")
+  const failed = await provider.send({ request: baseReq, approvedByUserId: "user-1", approvalId: "app-1", dryRun: false } as NotificationSendOptions)
+  assert.equal(failed.status, "failed")
+  if (failed.status === "failed") {
+    assert.equal(failed.errorCode, "NOT_CONFIGURED")
+    assert.equal(failed.retryable, false)
+  }
+})

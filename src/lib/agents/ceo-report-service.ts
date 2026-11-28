@@ -51,6 +51,12 @@ type RunRow = {
   workflows: { name: string } | { name: string }[] | null
 }
 
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function isUuid(value: string): boolean {
+  return typeof value === "string" && UUID_REGEX.test(value)
+}
 function unavailable(reason: string): { status: "unavailable"; reason: string } {
   return { status: "unavailable", reason }
 }
@@ -311,13 +317,35 @@ async function loadPipelineSection(
  * source: the affected section is marked unavailable with a reason.
  */
 export async function getCeoReport(organizationId: string): Promise<CeoReport> {
+  if (!isUuid(organizationId)) {
+    return buildCeoReport({
+      generatedAt: new Date().toISOString(),
+      tasks: unavailable("Invalid organization context."),
+      pendingApprovals: unavailable("Invalid organization context."),
+      recentOutcomes: unavailable("Invalid organization context."),
+      pipeline: unavailable("Invalid organization context."),
+    })
+  }
+
   const supabase = await createClient()
 
   const [tasks, pendingApprovals, recentOutcomes, pipeline] = await Promise.all([
-    loadTaskSection(supabase, organizationId),
-    loadPendingApprovals(supabase, organizationId),
-    loadRecentOutcomes(supabase, organizationId),
-    loadPipelineSection(supabase, organizationId),
+    loadTaskSection(supabase, organizationId).catch((error) => {
+      logError("ceo-report.tasks", "Unexpected error loading tasks", error, { organization_id: organizationId })
+      return unavailable("Jarvis task data could not be loaded.")
+    }),
+    loadPendingApprovals(supabase, organizationId).catch((error) => {
+      logError("ceo-report.approvals", "Unexpected error loading approvals", error, { organization_id: organizationId })
+      return unavailable("Pending approvals could not be loaded.")
+    }),
+    loadRecentOutcomes(supabase, organizationId).catch((error) => {
+      logError("ceo-report.outcomes", "Unexpected error loading outcomes", error, { organization_id: organizationId })
+      return unavailable("Workflow outcomes could not be loaded.")
+    }),
+    loadPipelineSection(supabase, organizationId).catch((error) => {
+      logError("ceo-report.pipeline", "Unexpected error loading pipeline", error, { organization_id: organizationId })
+      return unavailable("Client pipeline could not be loaded.")
+    }),
   ])
 
   return buildCeoReport({

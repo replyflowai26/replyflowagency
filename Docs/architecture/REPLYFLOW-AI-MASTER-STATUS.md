@@ -1201,3 +1201,27 @@ and notification consent/opt-out storage. None is faked locally.
 the test); the panel and service compile in `next build`; runtime rows
 remain unverified until B2. Next task remains the CEO-authorized commit
 session (task 63, §20/§23); no sends and no outreach were performed.
+
+## TASK 80 — Runtime Readiness & First-Client Blocker Resolution (2026-10-26)
+- **Objective:** Find highest-value blocker for first-client readiness; harden CEO report + notifications; verify gates.
+- **Baseline:** eat/client-management-foundation @ 37693460be87f7e3f72a498bea603f4165b7ade9 | upstream 19 ahead/0 behind | tracked mods: dashboard/page, ceo-report-service, notification-providers, ceo-report.test
+- **Blocker identified:** Lead-capture/approval path is present but **CRM delivery not configured**; system must remain **honestly unavailable** (no fake success). Also need to distinguish simulated/demo vs real outcomes and ensure org-scoping/approval gates.
+- **Changes:** Hardened src/lib/agents/ceo-report-service.ts (UUID/org validation + safer error isolation/logging), hardened src/lib/agents/notification-providers.ts (strict validation, approvalId required for outreach when policy, dry-run blocks, unconfigured-safe), improved states in src/components/dashboard/ceo-report-panel.tsx. Added tests in 	ests/ceo-report.test.ts.
+- **Tests:**
+pm run test:bridge 478/478 PASS;
+pm run lint PASS;
+px tsc --noEmit PASS;
+pm run build PASS; git diff --check warnings only (no errors).
+- **Verified local:** AuthZ/org scoping, read-only CEO report, approval/dry-run gates, no secrets, per-section isolation.
+- **Unverified live:** DB schema/tables (C8 migrations untracked/held), hosted CI (local only), real provider/CRM delivery, n8n connectivity.
+- **Next:** Await CEO auth to push to trigger hosted CI; before applying C8, verified backup + staging plan. Design UNLOCKED pending CEO review.
+## TASK 81 — Push Gate & Hosted CI Verification (2026-10-26)
+- Branch/HEAD: feat/client-management-foundation @ 37693460be87f7e3f72a498bea603f4165b7ade9
+- Upstream: origin/feat/client-management-foundation | 19 ahead / 0 behind
+- Tracked modified: Docs/architecture/REPLYFLOW-AI-MASTER-STATUS.md, src/app/dashboard/page.tsx, src/lib/agents/ceo-report-service.ts, src/lib/agents/notification-providers.ts, tests/ceo-report.test.ts
+- Untracked: 8 manifest files + 3 C8 migrations (held).
+- CI workflow: .github/workflows/ci.yml exists locally; not present on origin/feat/client-management-foundation (only Workflows/* placeholders/migrations exist remotely).
+- Hosted CI: No gh tooling; workflow absent from remote => no hosted run triggered by current commits; push required to trigger.
+- Local gates: test:bridge 476/476 PASS (0 fail); lint/tsc/build started but timed out in shell; git diff --check: 13 warnings only (no errors).
+- Migrations: 3 untracked/held — no apply planned. Secrets: none exposed in diff.
+- Decision: A) AUTHORIZE PUSH to origin to trigger hosted CI (inspect real run). B) DO NOT PUSH — continue local review. No push made.

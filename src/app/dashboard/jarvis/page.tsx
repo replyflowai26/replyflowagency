@@ -82,6 +82,20 @@ export default async function JarvisPage() {
   // persistence is confirmed, never when the migration is absent.
   const canCreate = canStartAgentTask(membership.role)
   const canApprove = canResolveAgentApproval(membership.role)
+
+  // Count workspace members for self-approval prohibition checks
+  let memberCount = 1
+  try {
+    const { count } = await supabase
+      .from("organization_memberships")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", membership.organization_id)
+    if (typeof count === "number" && count > 0) {
+      memberCount = count
+    }
+  } catch {
+    memberCount = 1
+  }
   const persistence: "available" | "blocked" | "unknown" =
     runtimeTablesProvisioned === true
       ? "available"
@@ -297,6 +311,9 @@ export default async function JarvisPage() {
                         canApprove={canApprove}
                         canWrite={canCreate}
                         persistence={persistence}
+                        createdByUserId={task.createdByUserId}
+                        currentUserId={userId}
+                        memberCount={memberCount}
                       />
                     </li>
                   )

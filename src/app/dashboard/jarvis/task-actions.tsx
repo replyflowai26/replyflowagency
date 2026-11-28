@@ -45,6 +45,9 @@ export function TaskRowControls({
   canApprove,
   canWrite,
   persistence,
+  createdByUserId,
+  currentUserId,
+  memberCount,
 }: {
   taskId: string
   status: AgentTaskStatus
@@ -52,6 +55,9 @@ export function TaskRowControls({
   canApprove: boolean
   canWrite: boolean
   persistence: TaskPersistence
+  createdByUserId?: string
+  currentUserId?: string
+  memberCount?: number
 }) {
   const [approveState, approveAction, approvePending] = useActionState(
     approveJarvisTaskAction,
@@ -77,15 +83,15 @@ export function TaskRowControls({
   }, [approveState, rejectState, runState, router])
 
   const showApprove = canShowApprovalControls(
-    { approvalState },
-    { canApprove, persistence },
+    { approvalState, createdByUserId },
+    { canApprove, persistence, currentUserId, memberCount },
   )
   const showRun = canShowRunControl(
     { status, approvalState },
     { canWrite, persistence },
   )
   const showAwaitingNote =
-    persistence === "available" && approvalState === "pending" && !canApprove
+    persistence === "available" && approvalState === "pending" && !showApprove
 
   if (!showApprove && !showRun && !showAwaitingNote) return null
 

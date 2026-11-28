@@ -20,10 +20,30 @@ permissions:
   contents: read
 
 jobs:
+  secret-scan:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2.3.7
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --redact --log-opts=--no-merges
+
   checks:
     name: test, types, lint, build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    needs: [secret-scan]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,7 +51,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "24.15.0"
+          node-version: '24.15.0'
           cache: npm
 
       - name: Install dependencies
@@ -43,11 +63,8 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: TypeScript (full project)
+      - name: TypeScript (full project
         run: npx tsc --noEmit -p tsconfig.json
 
-      # Verified locally (task 52): `next build` succeeds with NO env files
-      # present, so this build requires no credentials and claims no
-      # integration testing.
       - name: Production build
         run: npm run build

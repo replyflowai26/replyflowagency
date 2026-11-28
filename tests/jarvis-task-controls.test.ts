@@ -16,6 +16,7 @@ import {
   resolveOutcomeToState,
   runOutcomeToState,
 } from "../src/lib/agents/task-center"
+import { canUserResolveApproval } from "../src/lib/agents/authz"
 import { buildPlan } from "../src/lib/agents/planner-core"
 import {
   cancelAgentTask,
@@ -470,16 +471,177 @@ test("jarvis page wires approver role and per-row controls with the persistence 
   assert.ok(source.includes("persistence={persistence}"))
 })
 
-test("no self-approval rule was invented: policy gap is documented, not enforced ad hoc", () => {
-  // The existing architecture defines a role boundary only. This task must
-  // NOT introduce a requester-vs-approver check anywhere in the new layer.
-  const actions = readSource("src/app/dashboard/jarvis/actions.ts")
-  const controls = readSource("src/app/dashboard/jarvis/task-actions.tsx")
-  const helpers = readSource("src/lib/agents/task-center.ts")
-  for (const source of [actions, controls, helpers]) {
-    assert.ok(!source.includes("createdByUserId"), "no ad-hoc self-approval rule in the control layer")
-    assert.ok(!/approver.*===.*creator|creator.*===.*approver/i.test(source))
-  }
-  // The gap is documented in the pure helpers module.
-  assert.ok(helpers.includes("no self-approval rule"))
+test("canUserResolveApproval: another authorized admin can approve in a multi-member workspace", () => {
+  assert.equal(
+    canUserResolveApproval({
+      role: "admin",
+      approverUserId: "admin-2",
+      creatorUserId: "admin-1",
+      memberCount: 2,
+    }),
+    true,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: "owner",
+      approverUserId: "owner-2",
+      creatorUserId: "admin-1",
+      memberCount: 3,
+    }),
+    true,
+  )
+})
+
+test("canUserResolveApproval: creator cannot approve their own task in a multi-member workspace", () => {
+  assert.equal(
+    canUserResolveApproval({
+      role: "admin",
+      approverUserId: "admin-1",
+      creatorUserId: "admin-1",
+      memberCount: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: "owner",
+      approverUserId: "owner-1",
+      creatorUserId: "owner-1",
+      memberCount: 5,
+    }),
+    false,
+  )
+})
+
+test("canUserResolveApproval: solo workspace owner can self-approve", () => {
+  assert.equal(
+    canUserResolveApproval({
+      role: "owner",
+      approverUserId: "solo-owner",
+      creatorUserId: "solo-owner",
+      memberCount: 1,
+    }),
+    true,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: "admin",
+      approverUserId: "solo-admin",
+      creatorUserId: "solo-admin",
+      memberCount: 1,
+    }),
+    true,
+  )
+})
+
+test("canUserResolveApproval: unauthorized roles remain blocked regardless of creator or member count", () => {
+  assert.equal(
+    canUserResolveApproval({
+      role: "member",
+      approverUserId: "user-2",
+      creatorUserId: "user-1",
+      memberCount: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: "member",
+      approverUserId: "user-1",
+      creatorUserId: "user-1",
+      memberCount: 1,
+    }),
+    false,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: "viewer",
+      approverUserId: "viewer-1",
+      creatorUserId: "user-1",
+      memberCount: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: null,
+      approverUserId: "user-2",
+      creatorUserId: "user-1",
+      memberCount: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: undefined,
+      approverUserId: "user-2",
+      creatorUserId: "user-1",
+      memberCount: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    canUserResolveApproval({
+      role: "admin",
+      approverUserId: "",
+      creatorUserId: "user-1",
+      memberCount: 2,
+    }),
+    false,
+  )
+})
+
+test("canShowApprovalControls hides controls for creator in a multi-member workspace as a UI convenience", () => {
+  const pendingTask = { approvalState: "pending" as const, createdByUserId: "user-1" }
+  // Another admin in multi-member workspace: can approve
+  assert.equal(
+    canShowApprovalControls(pendingTask, {
+      canApprove: true,
+      persistence: "available",
+      currentUserId: "user-2",
+      memberCount: 2,
+    }),
+    true,
+  )
+  // Creator in multi-member workspace: cannot approve
+  assert.equal(
+    canShowApprovalControls(pendingTask, {
+      canApprove: true,
+      persistence: "available",
+      currentUserId: "user-1",
+      memberCount: 2,
+    }),
+    false,
+  )
+  // Creator in solo workspace: can approve
+  assert.equal(
+    canShowApprovalControls(pendingTask, {
+      canApprove: true,
+      persistence: "available",
+      currentUserId: "user-1",
+      memberCount: 1,
+    }),
+    true,
+  )
+  // Non-approver: cannot approve
+  assert.equal(
+    canShowApprovalControls(pendingTask, {
+      canApprove: false,
+      persistence: "available",
+      currentUserId: "user-2",
+      memberCount: 2,
+    }),
+    false,
+  )
+})
+
+test("self-approval prohibition is systematically enforced via pure authz and server service", () => {
+  const service = readSource("src/lib/agents/ops-assistant-service.ts")
+  const authz = readSource("src/lib/agents/authz.ts")
+  assert.ok(authz.includes("canUserResolveApproval"), "pure authz function exported")
+  assert.ok(service.includes("canUserResolveApproval"), "service consumes pure authz function")
+  assert.ok(
+    service.includes("Insufficient permissions to approve your own task in a multi-member workspace."),
+    "server rejects self-approval with constant error",
+  )
 })

@@ -58,6 +58,9 @@ export const TASK_CENTER_INVALID_STATE_MESSAGE =
 export const TASK_CENTER_AWAITING_APPROVER_NOTE =
   "Waiting for an owner or admin to approve or reject this task."
 
+export const TASK_CENTER_SELF_APPROVAL_PROHIBITED_MESSAGE =
+  "Insufficient permissions to approve your own task in a multi-member workspace."
+
 // ─── Action state ────────────────────────────────────────────────────────────
 
 export type TaskCenterActionStatus = "idle" | "error" | "info" | "success" | "blocked"
@@ -112,12 +115,11 @@ export function startOutcomeToState(outcome: StartAgentTaskOutcome): TaskCenterA
 
 // ─── Approval / execution outcome mapping (task 54) ──────────────────────────
 //
-// Policy note (documented, not guessed): there is no self-approval rule
-// anywhere in the existing architecture — `lead-approval-core.ts` defines a
-// role boundary (owner/admin) only, and `resolveAgentApproval` performs no
-// requester-vs-approver check. This layer intentionally reuses that policy
-// unchanged; adding a self-approval prohibition would be a NEW product rule,
-// not an implementation detail.
+// Policy note: Self-approval prohibition is enforced for consequential tasks in
+// multi-member workspaces (memberCount > 1). In single-member workspaces, self-approval
+// is preserved so solo operators are not deadlocked. Server-side authorization in
+// `ops-assistant-service.ts` is authoritative; UI eligibility helpers mirror this
+// as a convenience.
 
 /**
  * Map an approval decision outcome to an honest UI state. `cancelled` is the
@@ -221,20 +223,45 @@ export function runOutcomeToState(outcome: ExecuteAgentTaskOutcome): TaskCenterA
 
 export type TaskPersistence = "available" | "blocked" | "unknown"
 
+export type ApprovalControlTask = {
+  approvalState: AgentApprovalState
+  createdByUserId?: string | null
+}
+
+export type ApprovalControlOptions = {
+  canApprove: boolean
+  persistence: TaskPersistence
+  currentUserId?: string | null
+  memberCount?: number | null
+}
+
 /**
  * Approve/Reject buttons appear ONLY for a pending-approval task, to an
- * approver-role viewer, when persistence is confirmed. Mirrors the server
- * boundary (`decideOpsApproval` → owner/admin; `queued+pending` only).
+ * approver-role viewer, when persistence is confirmed, and self-approval is not prohibited.
+ * In a multi-member workspace (memberCount > 1), a task creator cannot approve their own task.
+ * In a single-member workspace, self-approval is allowed.
+ * Mirrors the server boundary (`decideOpsApproval` → owner/admin; `queued+pending` only).
  */
 export function canShowApprovalControls(
-  task: { approvalState: AgentApprovalState },
-  options: { canApprove: boolean; persistence: TaskPersistence },
+  task: ApprovalControlTask,
+  options: ApprovalControlOptions,
 ): boolean {
-  return (
-    options.persistence === "available" &&
-    options.canApprove &&
-    task.approvalState === "pending"
-  )
+  if (options.persistence !== "available") return false
+  if (!options.canApprove) return false
+  if (task.approvalState !== "pending") return false
+
+  // Self-approval prohibition check in UI (convenience layer):
+  if (
+    task.createdByUserId &&
+    options.currentUserId &&
+    task.createdByUserId === options.currentUserId &&
+    typeof options.memberCount === "number" &&
+    options.memberCount > 1
+  ) {
+    return false
+  }
+
+  return true
 }
 
 /**
