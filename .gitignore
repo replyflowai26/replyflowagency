@@ -1,6 +1,34 @@
 node_modules
 .next
+.test-dist
+/.test-dist-e2e/
+*.tsbuildinfo
 out
 .env*
+!.env.example
+.local-test-login.json
 .vercel
 *.log
+supabase/.temp/
+supabase/migrations/*.backup
+
+# Local Playwright MCP output and snapshots
+.playwright-mcp/
+
+# Local smoke-test screenshots
+smoke-*.png
+
+# Machine-local VS Code MCP configuration
+.vscode/mcp.json
+
+# Local OpenCode agent configuration
+/opencode.json
+
+# Local responsive-QA artifacts (screenshots/snapshots/console captures)
+# from design iteration sessions — evidence only, never for commit
+/qa-*.png
+/qa-*.yml
+/qa-*.txt
+
+# Local design-review screenshots (iteration evidence, never for commit)
+/audit/

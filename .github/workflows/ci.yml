@@ -1,0 +1,70 @@
+name: CI
+
+# Free-tier GitHub Actions foundation: code-quality checks only.
+# No secrets are used, no artifacts are published, nothing is deployed.
+
+on:
+  push:
+    branches:
+      - feat/client-management-foundation
+  pull_request:
+    branches:
+      - feat/client-management-foundation
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2.3.7
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --redact --log-opts=--no-merges
+
+  checks:
+    name: test, types, lint, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [secret-scan]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Bridge test suite
+        run: npm run test:bridge
+
+      - name: Lint
+        run: npm run lint
+
+      - name: TypeScript (full project
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Production build
+        run: npm run build
