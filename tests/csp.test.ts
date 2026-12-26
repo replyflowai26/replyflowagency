@@ -1,9 +1,15 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import test from "node:test"
 import {
   buildContentSecurityPolicy,
   createCspNonce,
 } from "../src/lib/security/csp.js"
+import {
+  getSupabaseEnvironment,
+  hasSupabaseEnvironment,
+} from "../src/lib/supabase/env.js"
 
 test("CSP keeps a strict nonce-based script-src with no unsafe-inline or unsafe-eval", () => {
   const nonce = createCspNonce()
@@ -104,6 +110,88 @@ test("nonces are unique, unpredictable base64url strings", () => {
     assert.ok(!seen.has(nonce), "nonce must never repeat")
     seen.add(nonce)
   }
+})
+
+function withEnvironment<T>(
+  values: Record<string, string | undefined>,
+  run: () => T,
+): T {
+  const previous = new Map<string, string | undefined>()
+  for (const [name, value] of Object.entries(values)) {
+    previous.set(name, process.env[name])
+    if (value === undefined) {
+      delete process.env[name]
+    } else {
+      process.env[name] = value
+    }
+  }
+  try {
+    return run()
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) {
+        delete process.env[name]
+      } else {
+        process.env[name] = value
+      }
+    }
+  }
+}
+
+test("Supabase public env presence is detected without changing strict env validation", () => {
+  withEnvironment(
+    {
+      NEXT_PUBLIC_SUPABASE_URL: undefined,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: undefined,
+    },
+    () => {
+      assert.equal(hasSupabaseEnvironment(), false)
+      assert.throws(
+        () => getSupabaseEnvironment(),
+        /Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY\./,
+      )
+    },
+  )
+
+  withEnvironment(
+    {
+      NEXT_PUBLIC_SUPABASE_URL: "https://fixture.supabase.co",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: undefined,
+    },
+    () => {
+      assert.equal(hasSupabaseEnvironment(), false)
+    },
+  )
+
+  withEnvironment(
+    {
+      NEXT_PUBLIC_SUPABASE_URL: "https://fixture.supabase.co",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "fixture-publishable-key",
+    },
+    () => {
+      assert.equal(hasSupabaseEnvironment(), true)
+      assert.deepEqual(getSupabaseEnvironment(), {
+        url: "https://fixture.supabase.co",
+        publishableKey: "fixture-publishable-key",
+      })
+    },
+  )
+})
+
+test("proxy skips session refresh instead of throwing 500 when Supabase env is missing", () => {
+  const proxySrc = readFileSync(resolve(process.cwd(), "src/proxy.ts"), "utf8")
+  assert.match(proxySrc, /hasSupabaseEnvironment\(\)/)
+  assert.match(proxySrc, /pathname === "\/dashboard"/)
+  assert.match(proxySrc, /pathname\.startsWith\("\/dashboard\/"\)/)
+  assert.match(proxySrc, /NextResponse\.redirect\(new URL\("\/login", request\.url\)\)/)
+  assert.match(proxySrc, /NextResponse\.next\(\{ request: \{ headers: requestHeaders \} \}\)/)
+  assert.match(proxySrc, /console\.error\(/)
+  assert.match(proxySrc, /await updateSession\(request, requestHeaders\)/)
+  assert.ok(
+    proxySrc.indexOf("hasSupabaseEnvironment()") <
+      proxySrc.indexOf("await updateSession(request, requestHeaders)"),
+    "missing-env guard must run before creating the Supabase client",
+  )
 })
 
 function extractDirective(csp: string, directive: string): string {
