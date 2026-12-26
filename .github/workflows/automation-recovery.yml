@@ -1,0 +1,74 @@
+name: Automation Recovery
+
+# Vercel Hobby cron jobs are limited to once per day, so the 15-minute
+# recovery sweep runs here instead. The daily retention cron stays in vercel.json.
+#
+# The production endpoint is pinned directly in reviewed workflow source below.
+# Do not replace it with a repository variable or another origin: mutable
+# variables could redirect INTERNAL_AUTOMATION_SECRET to an unapproved host.
+#
+# Required GitHub configuration (never commit values):
+#   Repository secret: INTERNAL_AUTOMATION_SECRET
+#     Must match the deployed app's INTERNAL_AUTOMATION_SECRET
+#
+# The workflow calls the existing GET recovery route. Database claim/lease RPCs
+# keep repeated or overlapping sweeps idempotent; the concurrency group also
+# prevents overlapping GitHub Actions runs.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: automation-recovery
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  recovery:
+    name: Trigger recovery sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Invoke recovery endpoint
+        env:
+          INTERNAL_AUTOMATION_SECRET: ${{ secrets.INTERNAL_AUTOMATION_SECRET }}
+        run: |
+          set -euo pipefail
+
+          readonly RECOVERY_URL="https://replyflow-ai.app/api/internal/automation/recovery"
+
+          if [[ "${RECOVERY_URL}" != "https://replyflow-ai.app/api/internal/automation/recovery" ]]; then
+            echo "Recovery endpoint must match the pinned production origin and path." >&2
+            exit 1
+          fi
+
+          if [[ -z "${INTERNAL_AUTOMATION_SECRET}" ]]; then
+            echo "Missing repository secret INTERNAL_AUTOMATION_SECRET." >&2
+            exit 1
+          fi
+
+          http_code="$(
+            curl \
+              --silent \
+              --show-error \
+              --output /dev/null \
+              --write-out "%{http_code}" \
+              --connect-timeout 15 \
+              --max-time 240 \
+              --proto "=https" \
+              --proto-redir "=https" \
+              --tlsv1.2 \
+              --max-redirs 0 \
+              --request GET \
+              --header "x-replyflow-internal-secret: ${INTERNAL_AUTOMATION_SECRET}" \
+              "${RECOVERY_URL}"
+          )"
+
+          echo "Recovery endpoint returned HTTP ${http_code}."
+
+          if [[ "${http_code}" -lt 200 || "${http_code}" -ge 300 ]]; then
+            exit 1
+          fi
